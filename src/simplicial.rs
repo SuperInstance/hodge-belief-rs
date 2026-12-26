@@ -78,7 +78,9 @@ pub(crate) fn boundary2_columns(
         .iter()
         .map(|&[a, b, c]| {
             let mut col = [(0, 0.0); 3];
-            for (slot, (pair, s)) in col.iter_mut().zip([((b, c), 1.0), ((a, c), -1.0), ((a, b), 1.0)])
+            for (slot, (pair, s)) in
+                col.iter_mut()
+                    .zip([((b, c), 1.0), ((a, c), -1.0), ((a, b), 1.0)])
             {
                 let &(i, dir) = row.get(&pair).ok_or(HodgeError::BadEdge)?;
                 *slot = (i, s * dir);

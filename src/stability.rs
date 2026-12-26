@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::belief_network::BeliefNetwork;
 use crate::error::HodgeError;
-use crate::hodge_decomposition;
 use crate::gradient_flow::flow_energy;
 use crate::harmonic_flow::detect_echo_chambers;
+use crate::hodge_decomposition;
 
 /// Stability report for a belief network.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,7 +102,10 @@ pub fn lyapunov_stability(flow_history: &[Vec<f64>]) -> Result<LyapunovReport, H
     if flow_history.len() < 2 {
         return Err(HodgeError::NotEnoughData);
     }
-    if flow_history.iter().any(|f| f.len() != flow_history[0].len()) {
+    if flow_history
+        .iter()
+        .any(|f| f.len() != flow_history[0].len())
+    {
         return Err(HodgeError::WrongLength);
     }
     if flow_history.iter().any(|f| !flow_energy(f).is_finite()) {

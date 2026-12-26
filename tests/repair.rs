@@ -87,8 +87,14 @@ fn random_networks_match_a_plain_projection() {
         let d = hodge_decomposition::decompose(&g, &flow).unwrap();
         assert!(close(&d.gradient, &gradient), "{edges:?} {flow:?}");
         assert!(close(&d.curl, &curl), "{edges:?} {flow:?}");
-        assert!(close(&curl_flow::compute_curl(&g, &flow).unwrap().curl_flow, &curl));
-        assert_eq!(harmonic_flow::harmonic_dimension(&g).unwrap(), edges.len() - r1 - r2);
+        assert!(close(
+            &curl_flow::compute_curl(&g, &flow).unwrap().curl_flow,
+            &curl
+        ));
+        assert_eq!(
+            harmonic_flow::harmonic_dimension(&g).unwrap(),
+            edges.len() - r1 - r2
+        );
     }
 }
 

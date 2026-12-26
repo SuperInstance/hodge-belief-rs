@@ -79,7 +79,9 @@ impl BeliefNetwork {
                 let sum_from: f64 = self.nodes[e.from].beliefs.iter().sum();
                 let sum_to: f64 = self.nodes[e.to].beliefs.iter().sum();
                 let flow = e.influence * e.agreement * (sum_to - sum_from);
-                flow.is_finite().then_some(flow).ok_or(HodgeError::NotFinite)
+                flow.is_finite()
+                    .then_some(flow)
+                    .ok_or(HodgeError::NotFinite)
             })
             .collect()
     }

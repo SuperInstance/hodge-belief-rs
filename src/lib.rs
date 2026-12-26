@@ -9,8 +9,8 @@ pub mod simplicial;
 pub mod stability;
 
 pub use belief_network::{BeliefEdge, BeliefNetwork, BeliefNode};
-pub use error::HodgeError;
 pub use curl_flow::{CurlAnalysis, NodeType};
+pub use error::HodgeError;
 pub use gradient_flow::GradientPotential;
 pub use harmonic_flow::EchoChamber;
 pub use hodge_decomposition::HodgeDecomposition;
@@ -386,11 +386,7 @@ mod tests {
 
     #[test]
     fn test_lyapunov_unstable_when_increasing() {
-        let history = vec![
-            vec![1.0, 1.0],
-            vec![2.0, 2.0],
-            vec![3.0, 3.0],
-        ];
+        let history = vec![vec![1.0, 1.0], vec![2.0, 2.0], vec![3.0, 3.0]];
         let report = stability::lyapunov_stability(&history).unwrap();
         assert!(!report.is_stable);
     }

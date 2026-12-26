@@ -65,7 +65,11 @@ pub fn gradient_flow_step(
     if potential.len() != network.num_nodes() {
         return Err(HodgeError::WrongLength);
     }
-    if network.edges.iter().any(|e| network.nodes[e.to].beliefs.is_empty()) {
+    if network
+        .edges
+        .iter()
+        .any(|e| network.nodes[e.to].beliefs.is_empty())
+    {
         return Err(HodgeError::NotEnoughData);
     }
     let mut nodes = network.nodes.clone();
@@ -79,7 +83,12 @@ pub fn gradient_flow_step(
         }
         total_change += change.abs();
     }
-    if !total_change.is_finite() || nodes.iter().flat_map(|n| &n.beliefs).any(|b| !b.is_finite()) {
+    if !total_change.is_finite()
+        || nodes
+            .iter()
+            .flat_map(|n| &n.beliefs)
+            .any(|b| !b.is_finite())
+    {
         return Err(HodgeError::NotFinite);
     }
     network.nodes = nodes;

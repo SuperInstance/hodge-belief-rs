@@ -160,7 +160,7 @@ mod tests {
     fn test_star_graph_has_no_harmonic() {
         let net = BeliefNetwork::star_graph(5);
         // A gradient-compatible flow: all flow radiates from center
-        let flow = vec![1.0, 2.0, -1.0, 0.5, 3.0];
+        let flow = vec![1.0, 2.0, -1.0, 0.5]; // one entry per edge
         let decomp = hd::decompose(&net, &flow).unwrap();
         let harmonic_energy: f64 = decomp.harmonic.iter().map(|x| x * x).sum();
         let total_energy: f64 = flow.iter().map(|x| x * x).sum();

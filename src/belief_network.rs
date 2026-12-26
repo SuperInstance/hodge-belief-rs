@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::simplicial::Edge;
+use crate::error::HodgeError;
+use crate::simplicial::{self, Edge};
 
 /// A single agent holding a belief state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,18 +68,27 @@ impl BeliefNetwork {
     /// weighted by influence and agreement.
     ///
     /// flow[e] = influence[e] * agreement[e] * (Σ beliefs[to] - Σ beliefs[from])
-    pub fn belief_flow(&self) -> Vec<f64> {
+    /// Flow on each edge: `influence * agreement * (sum(to) - sum(from))`.
+    /// Only the sum of each belief vector is used, so vectors that all add up
+    /// to the same total (probabilities, say) give zero flow.
+    pub fn belief_flow(&self) -> Result<Vec<f64>, HodgeError> {
+        self.check()?;
         self.edges
             .iter()
             .map(|e| {
                 let sum_from: f64 = self.nodes[e.from].beliefs.iter().sum();
                 let sum_to: f64 = self.nodes[e.to].beliefs.iter().sum();
-                e.influence * e.agreement * (sum_to - sum_from)
+                let flow = e.influence * e.agreement * (sum_to - sum_from);
+                flow.is_finite().then_some(flow).ok_or(HodgeError::NotFinite)
             })
             .collect()
     }
 
-    /// Convert to internal edge representation.
+    /// Check the size limits and that every edge joins two different nodes.
+    pub fn check(&self) -> Result<(), HodgeError> {
+        simplicial::check_edges(self.num_nodes(), &self.to_edges())
+    }
+
     pub fn to_edges(&self) -> Vec<Edge> {
         self.edges
             .iter()
@@ -91,34 +101,14 @@ impl BeliefNetwork {
     }
 
     /// Detect triangles (3-cliques) in the network.
-    pub fn detect_triangles(&self) -> Vec<[usize; 3]> {
-        let n = self.num_nodes();
-        let mut adj = vec![vec![false; n]; n];
-        for e in &self.edges {
-            adj[e.from][e.to] = true;
-        }
-        let mut triangles = Vec::new();
-        for a in 0..n {
-            for b in (a + 1)..n {
-                if !adj[a][b] && !adj[b][a] {
-                    continue;
-                }
-                for c in (b + 1)..n {
-                    let ab = adj[a][b] || adj[b][a];
-                    let ac = adj[a][c] || adj[c][a];
-                    let bc = adj[b][c] || adj[c][b];
-                    if ab && ac && bc {
-                        triangles.push([a, b, c]);
-                    }
-                }
-            }
-        }
-        triangles
+    /// All triangles of the network, ignoring edge direction.
+    pub fn detect_triangles(&self) -> Result<Vec<[usize; 3]>, HodgeError> {
+        simplicial::triangles(self.num_nodes(), &self.to_edges())
     }
 
-    /// Build a complete graph on n nodes with uniform influence and agreement.
-    /// Uses one directed edge per unordered pair (i < j) for a clean simplicial complex.
+    /// Every pair joined. `n` is capped at 447 so the edge limit holds.
     pub fn complete_graph(n: usize) -> Self {
+        let n = n.min(447);
         let mut net = Self::new();
         for i in 0..n {
             net.add_node(BeliefNode {
@@ -136,7 +126,9 @@ impl BeliefNetwork {
     }
 
     /// Build a ring graph on n nodes.
+    /// `n` is capped at the node limit.
     pub fn ring_graph(n: usize) -> Self {
+        let n = n.min(simplicial::MAX_NODES);
         let mut net = Self::new();
         for i in 0..n {
             net.add_node(BeliefNode {
@@ -152,7 +144,9 @@ impl BeliefNetwork {
     }
 
     /// Build a star graph: center node 0 connected to all others.
+    /// `n` is capped at the node limit.
     pub fn star_graph(n: usize) -> Self {
+        let n = n.min(simplicial::MAX_NODES);
         let mut net = Self::new();
         for i in 0..n {
             net.add_node(BeliefNode {

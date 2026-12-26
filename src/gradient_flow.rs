@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::belief_network::BeliefNetwork;
-use crate::linalg::{mat_mul, mat_vec_mul, solve, transpose};
-use crate::simplicial;
+use crate::error::HodgeError;
+use crate::hodge_decomposition::{check_flow, curl_on_triangles, divergence};
+use crate::project;
 
 /// The scalar belief potential at each node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,104 +17,71 @@ pub struct GradientPotential {
 }
 
 /// Solve by grounding the first node (setting its potential to 0).
-fn solve_grounded(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
-    let n = a.len();
-    if n <= 1 {
-        return Some(vec![0.0; n]);
+/// The gradient part of a flow. The potential is fixed only up to a constant
+/// on each connected component.
+pub fn compute_gradient(
+    network: &BeliefNetwork,
+    flow: &[f64],
+) -> Result<GradientPotential, HodgeError> {
+    check_flow(network, flow)?;
+    let (potential, gradient_flow) =
+        project::gradient(network.num_nodes(), &network.to_edges(), flow)?;
+    let energy = flow_energy(&gradient_flow);
+    if !energy.is_finite() {
+        return Err(HodgeError::NotFinite);
     }
-    let a_red: Vec<Vec<f64>> = a[1..].iter().map(|row| row[1..].to_vec()).collect();
-    let b_red: Vec<f64> = b[1..].to_vec();
-    let mut x = vec![0.0; n];
-    if let Some(x_red) = solve(&a_red, &b_red) {
-        for i in 0..x_red.len() {
-            x[i + 1] = x_red[i];
-        }
-        Some(x)
-    } else {
-        None
-    }
-}
-
-/// Compute the gradient (conservative) component of belief flow.
-///
-/// The gradient component satisfies d₀f = B₁ᵀ · f for some potential f on nodes.
-/// This is "curl-free": beliefs that can be explained entirely by a scalar field.
-pub fn compute_gradient(network: &BeliefNetwork, flow: &[f64]) -> GradientPotential {
-    let n = network.num_nodes();
-    let edges = network.to_edges();
-    let m = edges.len();
-
-    if m == 0 || n == 0 {
-        return GradientPotential {
-            potential: vec![0.0; n],
-            gradient_flow: flow.to_vec(),
-            energy: 0.0,
-        };
-    }
-
-    let b1 = simplicial::incidence_matrix(n, &edges);
-    let b1t = transpose(&b1);
-    let l0 = mat_mul(&b1, &b1t);
-    let b1_flow = mat_vec_mul(&b1, flow);
-
-    let potential = solve_grounded(&l0, &b1_flow).unwrap_or_else(|| vec![0.0; n]);
-    let gradient_flow = mat_vec_mul(&b1t, &potential);
-    let energy: f64 = gradient_flow.iter().map(|x| x * x).sum();
-
-    GradientPotential {
+    Ok(GradientPotential {
         potential,
         gradient_flow,
         energy,
-    }
+    })
 }
 
-/// Verify that a flow is curl-free: B₂ᵀ · flow ≈ 0.
-pub fn is_curl_free(network: &BeliefNetwork, flow: &[f64]) -> bool {
-    let triangles = network.detect_triangles();
-    if triangles.is_empty() {
-        return true;
-    }
-    let edges = network.to_edges();
-    let m = edges.len();
-    let b2 = simplicial::boundary2_matrix(m, &edges, &triangles);
-    let b2t = transpose(&b2);
-    let curl = mat_vec_mul(&b2t, flow);
-    curl.iter().all(|c| c.abs() < 1e-8)
+/// Whether the flow around every triangle is zero (to 1e-8).
+pub fn is_curl_free(network: &BeliefNetwork, flow: &[f64]) -> Result<bool, HodgeError> {
+    Ok(curl_on_triangles(network, flow)?
+        .iter()
+        .all(|c| c.abs() < 1e-8))
 }
 
-/// Verify that a flow is divergence-free: B₁ · flow ≈ 0.
-pub fn is_divergence_free(network: &BeliefNetwork, flow: &[f64]) -> bool {
-    let n = network.num_nodes();
-    let edges = network.to_edges();
-    let b1 = simplicial::incidence_matrix(n, &edges);
-    let div = mat_vec_mul(&b1, flow);
-    div.iter().all(|d| d.abs() < 1e-8)
+/// Whether the net flow at every node is zero (to 1e-8).
+pub fn is_divergence_free(network: &BeliefNetwork, flow: &[f64]) -> Result<bool, HodgeError> {
+    Ok(divergence(network, flow)?.iter().all(|d| d.abs() < 1e-8))
 }
 
-/// Compute the energy (L2 norm squared) of a flow.
+/// Sum of squares.
 pub fn flow_energy(flow: &[f64]) -> f64 {
     flow.iter().map(|x| x * x).sum()
 }
 
-/// Simulate gradient descent on belief potential.
-/// At each step, beliefs move toward lower potential neighbors.
+/// Move each edge's target towards the potential. Returns the total absolute
+/// change. Nothing is changed if any input is unusable.
 pub fn gradient_flow_step(
     network: &mut BeliefNetwork,
     potential: &[f64],
     dt: f64,
-) -> f64 {
-    let _n = network.num_nodes();
+) -> Result<f64, HodgeError> {
+    network.check()?;
+    if potential.len() != network.num_nodes() {
+        return Err(HodgeError::WrongLength);
+    }
+    if network.edges.iter().any(|e| network.nodes[e.to].beliefs.is_empty()) {
+        return Err(HodgeError::NotEnoughData);
+    }
+    let mut nodes = network.nodes.clone();
     let mut total_change = 0.0;
-
     for e in &network.edges {
-        let diff = potential[e.to] - potential[e.from];
-        let change = dt * e.influence * e.agreement * diff;
-        let dim = network.nodes[e.to].beliefs.len().max(1);
-        for b in &mut network.nodes[e.to].beliefs {
-            *b += change / dim as f64;
+        let change = dt * e.influence * e.agreement * (potential[e.to] - potential[e.from]);
+        let beliefs = &mut nodes[e.to].beliefs;
+        let dim = beliefs.len() as f64;
+        for b in beliefs.iter_mut() {
+            *b += change / dim;
         }
         total_change += change.abs();
     }
-
-    total_change
+    if !total_change.is_finite() || nodes.iter().flat_map(|n| &n.beliefs).any(|b| !b.is_finite()) {
+        return Err(HodgeError::NotFinite);
+    }
+    network.nodes = nodes;
+    Ok(total_change)
 }

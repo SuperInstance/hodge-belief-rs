@@ -59,7 +59,7 @@ pub enum NodeType {
 /// Nodes with net inflow above `threshold` are converters, with net outflow
 /// apostates. NaN or a negative threshold is an error.
 pub fn classify_nodes(divergence: &[f64], threshold: f64) -> Result<Vec<NodeType>, HodgeError> {
-    if !(threshold >= 0.0) || divergence.iter().any(|d| !d.is_finite()) {
+    if threshold.is_nan() || threshold < 0.0 || divergence.iter().any(|d| !d.is_finite()) {
         return Err(HodgeError::NotFinite);
     }
     Ok(divergence

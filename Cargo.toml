@@ -1,6 +1,6 @@
 [package]
 name = "hodge-belief-rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Hodge decomposition of belief systems — applying Hodge theory to analyze belief flow, conflict, and stability in multi-agent networks"
 license = "MIT"

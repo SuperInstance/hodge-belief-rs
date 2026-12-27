@@ -192,6 +192,13 @@ These three spaces are orthogonal in the L₂ inner product, giving a unique dec
 
 See [CHANGELOG.md](CHANGELOG.md). Current release: see crates.io.
 
+## Installation
+
+```toml
+[dependencies]
+hodge-belief-rs = "0.2"
+```
+
 ## License
 
 MIT

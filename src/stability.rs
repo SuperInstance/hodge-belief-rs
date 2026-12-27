@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::belief_network::BeliefNetwork;
+use crate::error::HodgeError;
 use crate::gradient_flow::flow_energy;
 use crate::harmonic_flow::detect_echo_chambers;
+use crate::hodge_decomposition;
 
 /// Stability report for a belief network.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,7 +16,8 @@ pub struct StabilityReport {
     /// Detected echo chambers.
     pub echo_chambers: Vec<Vec<usize>>,
     /// Overall stability score ∈ [0, 1]. 1 = fully stable.
-    pub stability_score: f64,
+    /// Gradient share of the squared flow; `None` when there is no flow.
+    pub stability_score: Option<f64>,
     /// Per-node stability scores.
     pub node_stability: Vec<f64>,
 }
@@ -28,36 +31,24 @@ pub fn analyze_stability(
     network: &BeliefNetwork,
     _flow: &[f64],
     decomp: &crate::hodge_decomposition::HodgeDecomposition,
-) -> StabilityReport {
+) -> Result<StabilityReport, HodgeError> {
     let n = network.num_nodes();
-    let _m = network.num_edges();
+    network.check()?;
     let edges = network.to_edges();
+    for part in [&decomp.gradient, &decomp.harmonic, &decomp.curl] {
+        hodge_decomposition::check_flow(network, part)?;
+    }
 
-    let (g_frac, _h_frac, _c_frac) = decomp.energy_fractions();
+    // Unknown when there is no flow at all.
+    let stability_score = decomp.energy_fractions().map(|(g, _, _)| g);
 
-    // Stability score: dominated by gradient → stable
-    let stability_score = g_frac;
-
-    // Per-node stability based on local flow characteristics
     let mut node_stability = vec![1.0; n];
 
     // For each edge, its harmonic and curl contribution affects connected nodes
     for (i, e) in edges.iter().enumerate() {
-        let h_contrib = if i < decomp.harmonic.len() {
-            decomp.harmonic[i].abs()
-        } else {
-            0.0
-        };
-        let c_contrib = if i < decomp.curl.len() {
-            decomp.curl[i].abs()
-        } else {
-            0.0
-        };
-        let g_contrib = if i < decomp.gradient.len() {
-            decomp.gradient[i].abs()
-        } else {
-            0.0
-        };
+        let h_contrib = decomp.harmonic[i].abs();
+        let c_contrib = decomp.curl[i].abs();
+        let g_contrib = decomp.gradient[i].abs();
 
         let total = h_contrib + c_contrib + g_contrib;
         if total > 1e-10 {
@@ -69,7 +60,7 @@ pub fn analyze_stability(
     }
 
     // Detect echo chambers from harmonic flow
-    let echo_chambers_raw = detect_echo_chambers(network, &decomp.harmonic);
+    let echo_chambers_raw = detect_echo_chambers(network, &decomp.harmonic)?;
     let echo_chambers: Vec<Vec<usize>> = echo_chambers_raw
         .iter()
         .map(|ec| ec.nodes.clone())
@@ -95,27 +86,30 @@ pub fn analyze_stability(
         }
     }
 
-    StabilityReport {
+    Ok(StabilityReport {
         stable_nodes,
         unstable_nodes,
         echo_chambers,
         stability_score,
         node_stability,
-    }
+    })
 }
 
-/// Lyapunov stability: check if belief dynamics are converging.
-///
-/// We treat the belief flow as a dynamical system and compute
-/// a discrete Lyapunov function V = ||flow||². If V decreases
-/// over time, the system is Lyapunov stable.
-pub fn lyapunov_stability(flow_history: &[Vec<f64>]) -> LyapunovReport {
+/// Whether the squared flow never rose over the history, and its mean relative
+/// fall per step. Needs at least two entries. This looks only at the samples
+/// given; it proves nothing about later behaviour.
+pub fn lyapunov_stability(flow_history: &[Vec<f64>]) -> Result<LyapunovReport, HodgeError> {
     if flow_history.len() < 2 {
-        return LyapunovReport {
-            is_stable: true,
-            energy_trajectory: flow_history.iter().map(|f| flow_energy(f)).collect(),
-            convergence_rate: 0.0,
-        };
+        return Err(HodgeError::NotEnoughData);
+    }
+    if flow_history
+        .iter()
+        .any(|f| f.len() != flow_history[0].len())
+    {
+        return Err(HodgeError::WrongLength);
+    }
+    if flow_history.iter().any(|f| !flow_energy(f).is_finite()) {
+        return Err(HodgeError::NotFinite);
     }
 
     let energies: Vec<f64> = flow_history.iter().map(|f| flow_energy(f)).collect();
@@ -132,17 +126,13 @@ pub fn lyapunov_stability(flow_history: &[Vec<f64>]) -> LyapunovReport {
         }
     }
 
-    let convergence_rate = if energies.len() > 1 {
-        rate_sum / (energies.len() - 1) as f64
-    } else {
-        0.0
-    };
+    let convergence_rate = rate_sum / (energies.len() - 1) as f64;
 
-    LyapunovReport {
+    Ok(LyapunovReport {
         is_stable: decreasing,
         energy_trajectory: energies,
         convergence_rate,
-    }
+    })
 }
 
 /// Lyapunov stability report.
